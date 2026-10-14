@@ -212,6 +212,25 @@ function _wp_oblio_clear() {
     wp_clear_scheduled_hook('oblio_sync_schedule');
 }
 
+function _wp_oblio_schedule_stock_sync() {
+    if (!wp_next_scheduled('oblio_sync_schedule')) {
+        wp_schedule_event(time(), 'hourly', 'oblio_sync_schedule');
+    }
+}
+
+function _wp_oblio_ensure_stock_sync_schedule() {
+    if ((int) get_option('oblio_stock_sync') === 1) {
+        _wp_oblio_schedule_stock_sync();
+    }
+}
+add_action('init', '_wp_oblio_ensure_stock_sync_schedule');
+
+function _wp_oblio_added_option($option_name, $value) {
+    if ($option_name === 'oblio_stock_sync' && (int) $value === 1) {
+        _wp_oblio_schedule_stock_sync();
+    }
+}
+
 function _wp_oblio_load_plugin() {
     if (!class_exists('WooCommerce')) {
         return;
@@ -242,15 +261,14 @@ function _wp_oblio_load_plugin() {
     add_action('add_meta_boxes', '_wp_oblio_order_details_box');
 
     add_action('update_option', '_wp_oblio_update_options', 10, 3);
+    add_action('added_option', '_wp_oblio_added_option', 10, 2);
 }
 
 function _wp_oblio_update_options($option_name, $old_value, $value) {
     switch ($option_name) {
         case 'oblio_stock_sync':
             if (intval($value) == 1) {
-                if (!wp_next_scheduled('oblio_sync_schedule')) {
-                    wp_schedule_event(time(), 'hourly', 'oblio_sync_schedule');
-                }
+                _wp_oblio_schedule_stock_sync();
             } else {
                 wp_clear_scheduled_hook('oblio_sync_schedule');
             }
