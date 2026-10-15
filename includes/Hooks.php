@@ -223,7 +223,7 @@ function _wp_oblio_ensure_stock_sync_schedule() {
         _wp_oblio_schedule_stock_sync();
     }
 }
-add_action('init', '_wp_oblio_ensure_stock_sync_schedule');
+add_action('admin_init', '_wp_oblio_ensure_stock_sync_schedule');
 
 function _wp_oblio_added_option($option_name, $value) {
     if ($option_name === 'oblio_stock_sync' && (int) $value === 1) {
