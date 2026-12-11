@@ -257,7 +257,7 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
     $isCard = !in_array($order->get_payment_method(), ['bacs', 'cod']);
     if ($options['docType'] === 'proforma' && $isCard) {
         return [
-            'error' => 'Nu se pot genera proforme pentru comanzile incasate prin card'
+            'error' => 'Nu se pot genera proforme pentru comenzile incasate prin card'
         ];
     }
 

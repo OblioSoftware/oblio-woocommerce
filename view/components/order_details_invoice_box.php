@@ -1,5 +1,5 @@
 
-<div class="oblio-ajax-response"></div>
+<div class="oblio-ajax-response" role="status" aria-atomic="true"></div>
 <?php
 use Automattic\WooCommerce\Internal\DataStores\Orders\OrdersTableDataStore;
 
@@ -114,13 +114,10 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                     nonce = <?php echo wp_json_encode(wp_create_nonce('oblio_invoice_' . $order->get_id())); ?>,
                     responseContainer = $('#oblio_order_details_box .oblio-ajax-response');
 
-                function showNotice(message, className) {
-                    var note = $('<div>').addClass('note_content ' + className).text(message);
-                    responseContainer.empty().append(
-                        $('<ul>').addClass('order_notes').append(
-                            $('<li>').addClass('note system-note').append(note)
-                        )
-                    );
+                function showNotice(message, type) {
+                    var notice = $('<div>').addClass('notice inline notice-' + type);
+                    notice.append($('<p>').text(message));
+                    responseContainer.empty().append(notice);
                 }
                 buttons.on('click', function (e) {
                     var self = $(this);
@@ -139,7 +136,7 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                         data: { _ajax_nonce: nonce, date: $('#oblio_invoice_date').val() },
                         error: function () {
                             self.removeClass('disabled');
-                            responseContainer.text(<?php echo wp_json_encode(__('Cererea de facturare a eșuat. Reîncarcă pagina și încearcă din nou.', 'woocommerce-oblio')); ?>);
+                            showNotice(<?php echo wp_json_encode(__('Cererea de facturare a eșuat. Reîncarcă pagina și încearcă din nou.', 'woocommerce-oblio'), JSON_HEX_TAG); ?>, 'error');
                         },
                         success: function (response) {
                             self.removeClass('disabled');
@@ -151,15 +148,21 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                                 self
                                     .attr('href', <?php echo wp_json_encode(_wp_oblio_build_url('oblio-view-' . $options['docType'], $post), JSON_HEX_TAG); ?>)
                                     .removeClass('oblio-generate-<?php echo $options['docType']; ?>')
-                                    .text(`Vezi <?php echo $options['docType']; ?> ${response.seriesName} ${response.number}`);
-                                showNotice(<?php echo wp_json_encode(strtoupper($options['name']) . ' a fost emisa', JSON_HEX_TAG); ?>, 'note_success');
+                                    .text(<?php echo wp_json_encode(sprintf(__('Vezi %s', 'woocommerce-oblio'), $options['name']), JSON_HEX_TAG); ?>
+                                        + ' ' + response.seriesName + ' ' + response.number);
+                                showNotice(<?php echo wp_json_encode(
+                                    $options['docType'] === 'invoice'
+                                        ? __('Factura a fost emisă.', 'woocommerce-oblio')
+                                        : __('Proforma a fost emisă.', 'woocommerce-oblio'),
+                                    JSON_HEX_TAG
+                                ); ?>, 'success');
                                 deleteButton.removeClass('hidden');
 
 								<?php if ($options['docType'] === 'invoice') { ?>
                                 $('#oblio_invoice_date').addClass('hidden');
 								<?php } ?>
                             } else if ('error' in response) {
-                                showNotice(response.error, 'note_error');
+                                showNotice(response.error, 'error');
                             }
                         }
                     });
@@ -178,13 +181,13 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                         data: { _ajax_nonce: nonce },
                         error: function () {
                             self.removeClass('disabled');
-                            responseContainer.text(<?php echo wp_json_encode(__('Cererea de facturare a eșuat. Reîncarcă pagina și încearcă din nou.', 'woocommerce-oblio')); ?>);
+                            showNotice(<?php echo wp_json_encode(__('Cererea de facturare a eșuat. Reîncarcă pagina și încearcă din nou.', 'woocommerce-oblio'), JSON_HEX_TAG); ?>, 'error');
                         },
                         success: function (response) {
                             if (response.type == 'success') {
                                 location.reload();
                             } else {
-                                showNotice(response.message, 'note_error');
+                                showNotice(response.message, 'error');
                                 self.removeClass('disabled');
                             }
                         }
@@ -210,8 +213,11 @@ $displayDocument( $post, [
 ] );
 ?>
 <style type="text/css">
-ul.order_notes li.system-note .note_content.note_error {background:#c9356e;color:#fff;}
-ul.order_notes li .note_content.note_error::after {border-color: #c9356e transparent;}
-ul.order_notes li.system-note .note_content.note_success {background:#46b450;color:#fff;}
-ul.order_notes li .note_content.note_success::after {border-color: #46b450 transparent;}
+#oblio_order_details_box .oblio-ajax-response .notice {
+    margin: 0 0 12px;
+}
+#oblio_order_details_box .oblio-ajax-response .notice p {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
 </style>
