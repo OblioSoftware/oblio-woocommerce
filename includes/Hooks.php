@@ -524,7 +524,12 @@ function _wp_oblio_import_page() {
         return;
     }
     $message = '';
-    if (isset($_GET['import'])) {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['oblio_sync_stock'])) {
+        $nonce = $_POST['_wpnonce'] ?? '';
+        if (!current_user_can('manage_options') || !is_string($nonce) || !wp_verify_nonce(wp_unslash($nonce), 'oblio_sync_stock')) {
+            wp_die(esc_html__('Nu ai permisiunea de a efectua această sincronizare.', 'woocommerce-oblio'), '', ['response' => 403]);
+        }
+
         $total = _wp_oblio_sync($error);
         if ($error) {
             $message = sprintf('<div class="notice notice-error"><p>%s</p></div>', esc_html($error));
