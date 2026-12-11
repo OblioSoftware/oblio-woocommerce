@@ -24,12 +24,14 @@ class WebhookCreate implements RequestInterface {
 
     public function getOptions(): array
     {
-        return [
-            'json' => [
-                'cif'       => $this->params['cif'] ?? null,
-                'topic'     => $this->params['topic'] ?? null,
-                'endpoint'  => $this->params['endpoint'] ?? null,
-            ]
+        $json = [
+            'cif'      => $this->params['cif'] ?? null,
+            'topic'    => $this->params['topic'] ?? null,
+            'endpoint' => $this->params['endpoint'] ?? null,
         ];
+        if (isset($this->params['api_key'])) {
+            $json['api_key'] = $this->params['api_key'];
+        }
+        return ['json' => $json];
     }
 }
