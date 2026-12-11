@@ -110,6 +110,7 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
             $(document).ready(function () {
                 var buttons = $('.oblio-generate-<?php echo $options['docType']; ?>'),
                     deleteButton = $('.oblio-delete-<?php echo $options['docType']; ?>'),
+                    nonce = <?php echo wp_json_encode(wp_create_nonce('oblio_invoice_' . $order->get_id())); ?>,
                     responseContainer = $('#oblio_order_details_box .oblio-ajax-response');
                 buttons.on('click', function (e) {
                     var self = $(this);
@@ -123,8 +124,13 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                     self.addClass('disabled');
                     jQuery.ajax({
                         dataType: 'json',
-                        url: self.attr('href') + '&date=' + $('#oblio_invoice_date').val(),
-                        data: {},
+                        method: 'POST',
+                        url: self.attr('href'),
+                        data: { _ajax_nonce: nonce, date: $('#oblio_invoice_date').val() },
+                        error: function () {
+                            self.removeClass('disabled');
+                            responseContainer.text(<?php echo wp_json_encode(__('Cererea de facturare a eșuat. Reîncarcă pagina și încearcă din nou.', 'woocommerce-oblio')); ?>);
+                        },
                         success: function (response) {
                             var alert = '';
                             self.removeClass('disabled');
@@ -159,8 +165,13 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                     self.addClass('disabled');
                     jQuery.ajax({
                         dataType: 'json',
+                        method: 'POST',
                         url: self.attr('href'),
-                        data: {},
+                        data: { _ajax_nonce: nonce },
+                        error: function () {
+                            self.removeClass('disabled');
+                            responseContainer.text(<?php echo wp_json_encode(__('Cererea de facturare a eșuat. Reîncarcă pagina și încearcă din nou.', 'woocommerce-oblio')); ?>);
+                        },
                         success: function (response) {
                             if (response.type == 'success') {
                                 location.reload();
