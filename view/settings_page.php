@@ -55,6 +55,7 @@
         }
         
         function populateOptions(data, element, fn) {
+            data._ajax_nonce = <?php echo wp_json_encode(wp_create_nonce('oblio_nomenclature')); ?>;
             jQuery.ajax({
                 type: 'post',
                 dataType: 'json',

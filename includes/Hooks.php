@@ -95,6 +95,15 @@ function _wp_oblio_card_confirm(WP_REST_Request $request) {
 }
 
 function _wp_oblio_ajax_handler() {
+    if (!current_user_can('manage_options')) {
+        wp_send_json_error(null, 403);
+    }
+
+    $nonce = $_POST['_ajax_nonce'] ?? '';
+    if (!is_string($nonce) || !wp_verify_nonce(wp_unslash($nonce), 'oblio_nomenclature')) {
+        wp_send_json_error(null, 403);
+    }
+
     $type       = isset($_POST['type']) ? $_POST['type'] : '';
     $cui        = isset($_POST['cui']) ? $_POST['cui'] : '';
     $name       = isset($_POST['name']) ? $_POST['name'] : '';
