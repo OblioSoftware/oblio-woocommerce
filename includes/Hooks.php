@@ -65,14 +65,14 @@ function _wp_oblio_card_confirm(WP_REST_Request $request) {
 
         $order = OblioSoftware\Order::get_order_by_proforma($data['seriesName'] ?? '', $data['number'] ?? '');
         if ($order !== null) {
-            $invoiceSeriesName = esc_sql($data['invoicedBy']['seriesName'] ?? '');
-            $invoiceNumber     = esc_sql($data['invoicedBy']['number'] ?? '');
-            $invoiceLink       = esc_sql($data['invoicedBy']['link'] ?? '');
+            $invoiceSeriesName = sanitize_text_field($data['invoicedBy']['seriesName'] ?? '');
+            $invoiceNumber     = sanitize_text_field($data['invoicedBy']['number'] ?? '');
+            $invoiceLink       = _wp_oblio_document_url($data['invoicedBy']['link'] ?? '');
 
             try {
                 wc_transaction_query('start');
 
-                if ($invoiceSeriesName !== '' && $invoiceNumber !== '') {
+                if ($invoiceSeriesName !== '' && $invoiceNumber !== '' && $invoiceLink !== '') {
                     $order->set_data_info('oblio_invoice_series_name', $invoiceSeriesName);
                     $order->set_data_info('oblio_invoice_number', $invoiceNumber);
                     $order->set_data_info('oblio_invoice_link', $invoiceLink);
@@ -161,8 +161,7 @@ function _wp_oblio_invoice_ajax_handler() {
     if (in_array($action, ['oblio-view-invoice', 'oblio-view-proforma'], true)) {
         $key = $action === 'oblio-view-invoice' ? 'oblio_invoice_link' : 'oblio_proforma_link';
         $oblio_order = new OblioSoftware\Order($order_id);
-        $link = $oblio_order->get_data_info($key);
-        $link = is_string($link) ? esc_url_raw($link, ['https', 'http']) : '';
+        $link = _wp_oblio_document_url($oblio_order->get_data_info($key));
         if (!$link) {
             wp_send_json_error(null, 404);
         }
@@ -486,10 +485,11 @@ function _wp_oblio_add_invoice_column_content($column, $item = null) {
             $order       = new OblioSoftware\Order(is_int($item) ? $item : $item->get_id());
             $series_name = $order->get_data_info('oblio_invoice_series_name');
             $number      = $order->get_data_info('oblio_invoice_number');
-            $link        = $order->get_data_info('oblio_invoice_link');
+            $link        = _wp_oblio_document_url($order->get_data_info('oblio_invoice_link'));
 
             if ($series_name && $number && $link) {
-                echo sprintf('<a href="%s" target="_blank">%s %s</a>', $link, $series_name, $number);
+                printf('<a href="%s" target="_blank" rel="noopener noreferrer">%s %s</a>',
+                    esc_url($link), esc_html($series_name), esc_html($number));
             }
             break;
     }
@@ -518,7 +518,7 @@ function _wp_oblio_import_page() {
     if (isset($_GET['import'])) {
         $total = _wp_oblio_sync($error);
         if ($error) {
-            $message = sprintf('<div class="notice notice-error"><p>%s</p></div>', $error);
+            $message = sprintf('<div class="notice notice-error"><p>%s</p></div>', esc_html($error));
         } else {
             $message = sprintf('<div class="notice notice-success"><p>Importul a fost facut cu succes. %d produse importate</p></div>', $total);
         }

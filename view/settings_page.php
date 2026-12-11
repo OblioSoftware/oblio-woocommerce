@@ -67,12 +67,10 @@
         }
         
         function populateOptionsRender(element, data, fn) {
-            var options = '<option value="">Selecteaza</option>';
-            for (var index in data) {
-                var value = data[index];
-                options += '<option value="' + value.name + '">' + value.name + '</option>';
-            }
-            element.html(options);
+            element.empty().append(new Option('Selecteaza', ''));
+            jQuery.each(data, function (_, value) {
+                element.append(new Option(value.name, value.name));
+            });
             if (typeof fn === 'function') {
                 fn(data);
             }
@@ -86,7 +84,7 @@
     <form method="post" action="options.php" id="oblio_configuration_form">
         <?php settings_fields('oblio-plugin-settings-group'); ?>
         <?php do_settings_sections('oblio-plugin-settings-group'); ?>
-        <?php if ($error) echo sprintf('<div class="notice notice-error"><p>%s</p></div>', $error); ?>
+        <?php if ($error) echo sprintf('<div class="notice notice-error"><p>%s</p></div>', esc_html($error)); ?>
         <table class="form-table">
         <?php foreach ($fields as $field) { ?>
             <tr valign="top" class="form-field">
@@ -98,9 +96,9 @@
                         foreach ($field['options']['query'] as $option) {
                             $isSelected = $option[$field['options']['id']] === $selectedOption;
                             echo sprintf('<option value="%s"%s%s>%s</option>',
-                                $option[$field['options']['id']], $isSelected ? ' selected' : '',
+                                esc_attr($option[$field['options']['id']]), $isSelected ? ' selected' : '',
                                 $showData($option, $field['options']['data'] ?? []),
-                                $option[$field['options']['name']]);
+                                esc_html($option[$field['options']['name']]));
                         }
                     ?>
                     </select>

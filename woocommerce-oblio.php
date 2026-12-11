@@ -147,6 +147,16 @@ function _wp_oblio_delete_invoice($order_id, $options = []) {
     return $result;
 }
 
+function _wp_oblio_document_url($link) {
+    if (!is_string($link)) {
+        return '';
+    }
+
+    $url = esc_url_raw($link, ['https', 'http']);
+    $parts = wp_parse_url($url);
+    return !empty($parts['host']) && in_array($parts['scheme'] ?? '', ['https', 'http'], true) ? $url : '';
+}
+
 function _wp_oblio_build_url($action, $post) {
     return get_site_url(null, 'wp-admin/admin-ajax.php?action=oblio_invoice&a=' . $action . '&id=' .
         (method_exists($post, 'get_id') ? $post->get_id() : $post->ID));
@@ -189,8 +199,12 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
     $lock = OblioSoftware\Lock::open();
 
     $order = new OblioSoftware\Order($order_id);
-    $link = $order->get_data_info($link_key);
-    if ($link) {
+    $stored_link = $order->get_data_info($link_key);
+    if ($stored_link) {
+        $link = _wp_oblio_document_url($stored_link);
+        if ($link === '') {
+            return ['error' => __('Linkul salvat pentru document este invalid.', 'woocommerce-oblio')];
+        }
         if (!empty($options['redirect'])) {
             wp_redirect($link);
             die;
@@ -521,6 +535,10 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
         do_action('woocommerce_oblio_invoice_result', $result, $order_id, $options);
 
         if ($result['status'] == 200) {
+            $result['data']['link'] = _wp_oblio_document_url($result['data']['link'] ?? '');
+            if ($result['data']['link'] === '') {
+                return ['error' => __('Oblio a returnat un link de document invalid.', 'woocommerce-oblio')];
+            }
             try {
                 wc_transaction_query('start');
 
@@ -554,10 +572,10 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
             $accessTokenHandler->clear();
         }
         if (!empty($options['redirect'])) {
-            die(nl2br($message));
+            die(nl2br(esc_html($message)));
         }
         return array(
-            'error' => nl2br($message)
+            'error' => $message
         );
     }
 }
@@ -737,7 +755,7 @@ function _wp_oblio_send_email_invoice($order_id, $options = []) {
     $oblio_invoice_send_email_message   = nl2br(get_option('oblio_invoice_send_email_message'));
     $series_name                        = $order->get_data_info('oblio_' . $options['docType'] . '_series_name');
     $number                             = $order->get_data_info('oblio_' . $options['docType'] . '_number');
-    $link                               = $order->get_data_info('oblio_' . $options['docType'] . '_link');
+    $link                               = _wp_oblio_document_url($order->get_data_info('oblio_' . $options['docType'] . '_link'));
     if (!$series_name || !$number || !$link) {
         return;
     }
@@ -746,31 +764,26 @@ function _wp_oblio_send_email_invoice($order_id, $options = []) {
     $dueDays      = (int) get_option('oblio_invoice_due');
     $contact      = sprintf('%s %s', $order->get_billing_first_name(), $order->get_billing_last_name());
     $clientName   = trim($order->get_billing_company()) === '' ? $contact : trim($order->get_billing_company());
-    $needle = array(
-        '[serie]',
-        '[numar]',
-        '[link]',
-        '[type]',
-        '[issue_date]',
-        '[due_date]',
-        '[total]',
-        '[contact_name]',
-        '[client_name]',
-    );
-    $haystack = array(
-        $series_name,
-        $number,
-        sprintf('<a href="%s">%s %s</a>', $link, $series_name, $number),
-        $type,
-        date('d.m.Y', $issueDate),
-        date('d.m.Y', $issueDate + $dueDays * 3600 * 24),
-        $order->get_formatted_order_total(),
-        $contact,
-        $clientName,
-    );
-    $subject = str_replace($needle, $haystack, $oblio_invoice_send_email_subject);
-    $message = str_replace($needle, $haystack, $oblio_invoice_send_email_message);
-    
+    $replacements = [
+        '[link]'       => sprintf('<a href="%s">%s %s</a>', esc_url($link), esc_html($series_name), esc_html($number)),
+        '[type]'       => $type,
+        '[issue_date]' => date('d.m.Y', $issueDate),
+        '[due_date]'   => date('d.m.Y', $issueDate + $dueDays * 3600 * 24),
+        '[total]'      => $order->get_formatted_order_total(),
+    ];
+    $subject = strtr($oblio_invoice_send_email_subject, $replacements + [
+        '[serie]'        => $series_name,
+        '[numar]'        => $number,
+        '[contact_name]' => $contact,
+        '[client_name]'  => $clientName,
+    ]);
+    $message = wp_kses_post(strtr($oblio_invoice_send_email_message, $replacements + [
+        '[serie]'        => esc_html($series_name),
+        '[numar]'        => esc_html($number),
+        '[contact_name]' => esc_html($contact),
+        '[client_name]'  => esc_html($clientName),
+    ]));
+
     $to = $order->get_billing_email();
     $headers = array('Content-Type: text/html; charset=UTF-8');
     if ($oblio_invoice_send_email_cc) {
