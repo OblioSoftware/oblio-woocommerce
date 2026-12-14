@@ -1,5 +1,5 @@
 
-<div class="oblio-ajax-response"></div>
+<div class="oblio-ajax-response" role="status" aria-atomic="true"></div>
 <?php
 use Automattic\WooCommerce\Internal\DataStores\Orders\OrdersTableDataStore;
 
@@ -28,7 +28,7 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
 
 	$series_name = $order->get_data_info( $series_name_key );
 	$number      = $order->get_data_info( $number_key );
-	$link        = $order->get_data_info( $link_key );
+	$link        = _wp_oblio_document_url( $order->get_data_info( $link_key ) );
 
     $order_meta_table = OblioSoftware\Order::get_meta_table_name();
     $order_id_field   = OblioSoftware\Order::get_meta_table_field_name();
@@ -54,18 +54,19 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
 	if ( $link ) {
 		echo sprintf(
 			'<p><a class="button" href="%s" target="_blank">%s</a></p>',
-			_wp_oblio_build_url( 'oblio-view-' . $options['docType'], $post ),
-			sprintf( __( 'Vezi %s %s %d', 'woocommerce-oblio' ), $options['name'], $series_name, $number )
+			esc_url( _wp_oblio_build_url( 'oblio-view-' . $options['docType'], $post ) ),
+			esc_html( sprintf( __( 'Vezi %s %s %d', 'woocommerce-oblio' ), $options['name'], $series_name, $number ) )
 		);
 
-		parse_str( parse_url( $link, PHP_URL_QUERY ), $output );
-		$viewLink = 'https://www.oblio.eu/docs/preview/' . $options['docType'] . '/' . $output['id'];
-
-		echo sprintf(
-			'<p><a class="button" href="%s" target="_blank">%s</a></p>',
-			$viewLink,
-			sprintf( __( 'Editeaza %s %s %d', 'woocommerce-oblio' ), $options['name'], $series_name, $number )
-		);
+        parse_str( (string) wp_parse_url( $link, PHP_URL_QUERY ), $query );
+        if ( isset( $query['id'] ) && is_string( $query['id'] ) && $query['id'] !== '' ) {
+            $viewLink = 'https://www.oblio.eu/docs/preview/' . $options['docType'] . '/' . rawurlencode( $query['id'] );
+            printf(
+                '<p><a class="button" href="%s" target="_blank" rel="noopener noreferrer">%s</a></p>',
+                esc_url( $viewLink ),
+                esc_html( sprintf( __( 'Editeaza %s %s %d', 'woocommerce-oblio' ), $options['name'], $series_name, $number ) )
+            );
+        }
 	} else {
 		echo sprintf(
 			'<p><a class="button oblio-generate-%s" href="%s" target="_blank">%s</a></p>',
@@ -110,7 +111,14 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
             $(document).ready(function () {
                 var buttons = $('.oblio-generate-<?php echo $options['docType']; ?>'),
                     deleteButton = $('.oblio-delete-<?php echo $options['docType']; ?>'),
+                    nonce = <?php echo wp_json_encode(wp_create_nonce('oblio_invoice_' . $order->get_id())); ?>,
                     responseContainer = $('#oblio_order_details_box .oblio-ajax-response');
+
+                function showNotice(message, type) {
+                    var notice = $('<div>').addClass('notice inline notice-' + type);
+                    notice.append($('<p>').text(message));
+                    responseContainer.empty().append(notice);
+                }
                 buttons.on('click', function (e) {
                     var self = $(this);
                     if (self.hasClass('disabled')) {
@@ -123,10 +131,14 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                     self.addClass('disabled');
                     jQuery.ajax({
                         dataType: 'json',
-                        url: self.attr('href') + '&date=' + $('#oblio_invoice_date').val(),
-                        data: {},
+                        method: 'POST',
+                        url: self.attr('href'),
+                        data: { _ajax_nonce: nonce, date: $('#oblio_invoice_date').val() },
+                        error: function () {
+                            self.removeClass('disabled');
+                            showNotice(<?php echo wp_json_encode(__('Cererea de facturare a eșuat. Reîncarcă pagina și încearcă din nou.', 'woocommerce-oblio'), JSON_HEX_TAG); ?>, 'error');
+                        },
                         success: function (response) {
-                            var alert = '';
                             self.removeClass('disabled');
 
                             if ('link' in response) {
@@ -134,19 +146,24 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                                     .not(self)
                                     .hide();
                                 self
-                                    .attr('href', response.link)
+                                    .attr('href', <?php echo wp_json_encode(_wp_oblio_build_url('oblio-view-' . $options['docType'], $post), JSON_HEX_TAG); ?>)
                                     .removeClass('oblio-generate-<?php echo $options['docType']; ?>')
-                                    .text(`Vezi <?php echo $options['docType']; ?> ${response.seriesName} ${response.number}`);
-                                alert = '<ul class="order_notes"><li class="note system-note"><div class="note_content note_success"><?php echo strtoupper( $options['name'] ); ?> a fost emisa</div></li></ul>';
+                                    .text(<?php echo wp_json_encode(sprintf(__('Vezi %s', 'woocommerce-oblio'), $options['name']), JSON_HEX_TAG); ?>
+                                        + ' ' + response.seriesName + ' ' + response.number);
+                                showNotice(<?php echo wp_json_encode(
+                                    $options['docType'] === 'invoice'
+                                        ? __('Factura a fost emisă.', 'woocommerce-oblio')
+                                        : __('Proforma a fost emisă.', 'woocommerce-oblio'),
+                                    JSON_HEX_TAG
+                                ); ?>, 'success');
                                 deleteButton.removeClass('hidden');
 
 								<?php if ($options['docType'] === 'invoice') { ?>
                                 $('#oblio_invoice_date').addClass('hidden');
 								<?php } ?>
                             } else if ('error' in response) {
-                                alert = '<ul class="order_notes"><li class="note system-note"><div class="note_content note_error">' + response.error + '</div></li></ul>';
+                                showNotice(response.error, 'error');
                             }
-                            responseContainer.html(alert);
                         }
                     });
                 });
@@ -159,14 +176,18 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
                     self.addClass('disabled');
                     jQuery.ajax({
                         dataType: 'json',
+                        method: 'POST',
                         url: self.attr('href'),
-                        data: {},
+                        data: { _ajax_nonce: nonce },
+                        error: function () {
+                            self.removeClass('disabled');
+                            showNotice(<?php echo wp_json_encode(__('Cererea de facturare a eșuat. Reîncarcă pagina și încearcă din nou.', 'woocommerce-oblio'), JSON_HEX_TAG); ?>, 'error');
+                        },
                         success: function (response) {
                             if (response.type == 'success') {
                                 location.reload();
                             } else {
-                                var alert = '<ul class="order_notes"><li class="note system-note"><div class="note_content note_error">' + response.message + '</div></li></ul>';
-                                responseContainer.html(alert);
+                                showNotice(response.message, 'error');
                                 self.removeClass('disabled');
                             }
                         }
@@ -192,8 +213,11 @@ $displayDocument( $post, [
 ] );
 ?>
 <style type="text/css">
-ul.order_notes li.system-note .note_content.note_error {background:#c9356e;color:#fff;}
-ul.order_notes li .note_content.note_error::after {border-color: #c9356e transparent;}
-ul.order_notes li.system-note .note_content.note_success {background:#46b450;color:#fff;}
-ul.order_notes li .note_content.note_success::after {border-color: #46b450 transparent;}
+#oblio_order_details_box .oblio-ajax-response .notice {
+    margin: 0 0 12px;
+}
+#oblio_order_details_box .oblio-ajax-response .notice p {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
 </style>

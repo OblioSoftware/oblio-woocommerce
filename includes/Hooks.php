@@ -42,13 +42,22 @@ function _wp_oblio_get_hash() {
 }
 
 function _wp_oblio_card_confirm(WP_REST_Request $request) {
-    $hash = _wp_oblio_get_hash();
+    $api_key = (string) get_option('oblio_webhook_api_key', '');
+    if ($api_key !== '') {
+        $provided_key = $request->get_header('x-api-key');
+        if ($provided_key === null || !hash_equals($api_key, $provided_key)) {
+            return new WP_Error('oblio_invalid_api_key', 'Unauthorized', ['status' => 401]);
+        }
+        $authorized = true;
+    } else {
+        $query = $request->get_query_params();
+        $authorized = ($query['hash'] ?? '') === _wp_oblio_get_hash();
+    }
+
     $code = 400;
     $body = 'Bad request';
 
-    $query = $request->get_query_params();
-
-    if (($query['hash'] ?? '') === $hash && $hash !== '') {
+    if ($authorized) {
         $code   = 200;
         $body   = base64_encode($request->get_header('x_oblio_request_id'));
         $params = $request->get_json_params();
@@ -56,14 +65,14 @@ function _wp_oblio_card_confirm(WP_REST_Request $request) {
 
         $order = OblioSoftware\Order::get_order_by_proforma($data['seriesName'] ?? '', $data['number'] ?? '');
         if ($order !== null) {
-            $invoiceSeriesName = esc_sql($data['invoicedBy']['seriesName'] ?? '');
-            $invoiceNumber     = esc_sql($data['invoicedBy']['number'] ?? '');
-            $invoiceLink       = esc_sql($data['invoicedBy']['link'] ?? '');
+            $invoiceSeriesName = sanitize_text_field($data['invoicedBy']['seriesName'] ?? '');
+            $invoiceNumber     = sanitize_text_field($data['invoicedBy']['number'] ?? '');
+            $invoiceLink       = _wp_oblio_document_url($data['invoicedBy']['link'] ?? '');
 
             try {
                 wc_transaction_query('start');
 
-                if ($invoiceSeriesName !== '' && $invoiceNumber !== '') {
+                if ($invoiceSeriesName !== '' && $invoiceNumber !== '' && $invoiceLink !== '') {
                     $order->set_data_info('oblio_invoice_series_name', $invoiceSeriesName);
                     $order->set_data_info('oblio_invoice_number', $invoiceNumber);
                     $order->set_data_info('oblio_invoice_link', $invoiceLink);
@@ -86,6 +95,15 @@ function _wp_oblio_card_confirm(WP_REST_Request $request) {
 }
 
 function _wp_oblio_ajax_handler() {
+    if (!current_user_can('manage_options')) {
+        wp_send_json_error(null, 403);
+    }
+
+    $nonce = $_POST['_ajax_nonce'] ?? '';
+    if (!is_string($nonce) || !wp_verify_nonce(wp_unslash($nonce), 'oblio_nomenclature')) {
+        wp_send_json_error(null, 403);
+    }
+
     $type       = isset($_POST['type']) ? $_POST['type'] : '';
     $cui        = isset($_POST['cui']) ? $_POST['cui'] : '';
     $name       = isset($_POST['name']) ? $_POST['name'] : '';
@@ -137,23 +155,50 @@ function _wp_oblio_ajax_handler() {
 }
 
 function _wp_oblio_invoice_ajax_handler() {
-    header('Content-Type: application/json');
+    $id = $_GET['id'] ?? '';
+    $order_id = is_string($id) && ctype_digit($id) ? (int) $id : 0;
+    if (!$order_id || !current_user_can('edit_shop_orders') || !current_user_can('edit_post', $order_id)) {
+        wp_send_json_error(null, 403);
+    }
 
-    $result = array();
-    $date = isset($_GET['date']) ? $_GET['date'] : '';
+    $order = wc_get_order($order_id);
+    if (!$order instanceof WC_Order) {
+        wp_send_json_error(null, 404);
+    }
 
-    $order_id = $_GET['id'] ?? 0;
+    $action = $_GET['a'] ?? '';
+    if (in_array($action, ['oblio-view-invoice', 'oblio-view-proforma'], true)) {
+        $key = $action === 'oblio-view-invoice' ? 'oblio_invoice_link' : 'oblio_proforma_link';
+        $oblio_order = new OblioSoftware\Order($order_id);
+        $link = _wp_oblio_document_url($oblio_order->get_data_info($key));
+        if (!$link) {
+            wp_send_json_error(null, 404);
+        }
+        wp_redirect($link);
+        exit;
+    }
 
-    switch ($_GET['a']) {
-        case 'oblio-generate-invoice': $result = _wp_oblio_generate_invoice($order_id, ['date' => $date]); break; 
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        header('Allow: POST');
+        wp_send_json_error(null, 405);
+    }
+
+    $nonce = $_POST['_ajax_nonce'] ?? '';
+    if (!is_string($nonce) || !wp_verify_nonce(wp_unslash($nonce), 'oblio_invoice_' . $order_id)) {
+        wp_send_json_error(null, 403);
+    }
+
+    $date = $_POST['date'] ?? '';
+    $date = is_string($date) ? sanitize_text_field(wp_unslash($date)) : '';
+    switch ($action) {
+        case 'oblio-generate-invoice': $result = _wp_oblio_generate_invoice($order_id, ['date' => $date]); break;
         case 'oblio-generate-invoice-stock': $result = _wp_oblio_generate_invoice($order_id, ['use_stock' => true, 'date' => $date]); break;
         case 'oblio-generate-proforma-stock': $result = _wp_oblio_generate_invoice($order_id, ['docType' => 'proforma', 'date' => $date]); break;
-        case 'oblio-view-invoice': die(_wp_oblio_generate_invoice($order_id, ['redirect' => true, 'date' => $date])); break; 
-        case 'oblio-view-proforma': die(_wp_oblio_generate_invoice($order_id, ['redirect' => true, 'docType' => 'proforma', 'date' => $date])); break; 
         case 'oblio-delete-invoice': $result = _wp_oblio_delete_invoice($order_id); break;
         case 'oblio-delete-proforma': $result = _wp_oblio_delete_invoice($order_id, ['docType' => 'proforma']); break;
+        default: wp_send_json_error(null, 400);
     }
-    die(json_encode($result));
+    wp_send_json($result);
 }
 
 // add custom field
@@ -212,6 +257,25 @@ function _wp_oblio_clear() {
     wp_clear_scheduled_hook('oblio_sync_schedule');
 }
 
+function _wp_oblio_schedule_stock_sync() {
+    if (!wp_next_scheduled('oblio_sync_schedule')) {
+        wp_schedule_event(time(), 'hourly', 'oblio_sync_schedule');
+    }
+}
+
+function _wp_oblio_ensure_stock_sync_schedule() {
+    if ((int) get_option('oblio_stock_sync') === 1) {
+        _wp_oblio_schedule_stock_sync();
+    }
+}
+add_action('admin_init', '_wp_oblio_ensure_stock_sync_schedule');
+
+function _wp_oblio_added_option($option_name, $value) {
+    if ($option_name === 'oblio_stock_sync' && (int) $value === 1) {
+        _wp_oblio_schedule_stock_sync();
+    }
+}
+
 function _wp_oblio_load_plugin() {
     if (!class_exists('WooCommerce')) {
         return;
@@ -242,53 +306,68 @@ function _wp_oblio_load_plugin() {
     add_action('add_meta_boxes', '_wp_oblio_order_details_box');
 
     add_action('update_option', '_wp_oblio_update_options', 10, 3);
+    add_action('added_option', '_wp_oblio_added_option', 10, 2);
 }
 
 function _wp_oblio_update_options($option_name, $old_value, $value) {
     switch ($option_name) {
         case 'oblio_stock_sync':
             if (intval($value) == 1) {
-                if (!wp_next_scheduled('oblio_sync_schedule')) {
-                    wp_schedule_event(time(), 'hourly', 'oblio_sync_schedule');
-                }
+                _wp_oblio_schedule_stock_sync();
             } else {
                 wp_clear_scheduled_hook('oblio_sync_schedule');
             }
             break;
-        case 'oblio_webhook_card_complete':
-            $email       = get_option('oblio_email');
-            $secret      = get_option('oblio_api_secret');
-            $cui         = get_option('oblio_cui');
-
-            try {
-                $accessTokenHandler = new OblioSoftware\Api\AccessTokenHandler();
-                $api = new OblioSoftware\Api($email, $secret, $accessTokenHandler);
-
-                if (empty($value)) {
-                    $response = $api->createRequest(
-                        new OblioSoftware\Api\Request\WebhookRead(null, [
-                            'cif'       => $cui,
-                            'topic'     => 'Card/Confirmed',
-                        ])
-                    );
-                    $id = $response['data'][0]['id'] ?? null;
-                    if ($id !== null) {
-                        $api->createRequest(
-                            new OblioSoftware\Api\Request\WebhookDelete($id)
-                        );
-                    }
-                } else {
-                    $api->createRequest(
-                        new OblioSoftware\Api\Request\WebhookCreate([
-                            'cif'       => $cui,
-                            'topic'     => 'Card/Confirmed',
-                            'endpoint'  => get_site_url(null, 'wp-json/oblio/v1/card/confirm?hash=' . _wp_oblio_get_hash()),
-                        ])
-                    );
-                }
-            } catch (Exception $e) {}
-            break;
     }
+}
+
+function _wp_oblio_update_card_confirmation($value, $old_value) {
+    if ((int) $value === (int) $old_value) {
+        return $value;
+    }
+
+    $endpoint = rest_url('oblio/v1/card/confirm');
+    try {
+        $api = new OblioSoftware\Api(
+            get_option('oblio_email'),
+            get_option('oblio_api_secret'),
+            new OblioSoftware\Api\AccessTokenHandler()
+        );
+        $params = [
+            'cif'   => get_option('oblio_cui'),
+            'topic' => 'Card/Confirmed',
+        ];
+
+        if ((int) $value === 1) {
+            $api_key = (string) get_option('oblio_webhook_api_key', '');
+            if ($api_key === '') {
+                $api_key = bin2hex(random_bytes(32));
+            }
+
+            $api->createRequest(new OblioSoftware\Api\Request\WebhookCreate($params + [
+                'endpoint' => $endpoint,
+                'api_key'  => $api_key,
+            ]));
+            update_option('oblio_webhook_api_key', $api_key, false);
+        } else {
+            $legacy_endpoint = get_site_url(null, 'wp-json/oblio/v1/card/confirm?hash=' . _wp_oblio_get_hash());
+            $response = $api->createRequest(new OblioSoftware\Api\Request\WebhookRead(null, $params));
+            foreach ($response['data'] ?? [] as $webhook) {
+                if (!empty($webhook['id']) && in_array($webhook['endpoint'] ?? '', [$endpoint, $legacy_endpoint], true)) {
+                    $api->createRequest(new OblioSoftware\Api\Request\WebhookDelete($webhook['id']));
+                }
+            }
+        }
+    } catch (Exception $e) {
+        add_settings_error(
+            'oblio_webhook_card_complete',
+            'oblio_card_confirmation_update_failed',
+            __('Setarea pentru finalizarea automată a comenzilor plătite cu cardul nu a putut fi actualizată în Oblio.', 'woocommerce-oblio')
+        );
+        return $old_value;
+    }
+
+    return $value;
 }
 
 add_action('woocommerce_thankyou', '_wp_oblio_new_order', 1000);
@@ -324,6 +403,13 @@ function oblio_bulk_action_handler($redirect_to, $doaction, $post_ids) {
         return $redirect_to;
     }
     $oblio_invoice_autogen_use_stock = (int) get_option('oblio_invoice_autogen_use_stock');
+    if (!current_user_can('edit_shop_orders')) {
+        return $redirect_to;
+    }
+
+    $post_ids = array_filter($post_ids, function ($post_id) {
+        return current_user_can('edit_post', $post_id) && wc_get_order($post_id) instanceof WC_Order;
+    });
     sort($post_ids, SORT_NUMERIC);
     foreach ($post_ids as $post_id) {
         $order = new OblioSoftware\Order($post_id);
@@ -355,6 +441,7 @@ function _wp_register_oblio_plugin_settings() {
     register_setting('oblio-plugin-settings-group', 'oblio_proforma_autogen');
     register_setting('oblio-plugin-settings-group', 'oblio_gen_date');
     register_setting('oblio-plugin-settings-group', 'oblio_auto_collect');
+    add_filter('pre_update_option_oblio_webhook_card_complete', '_wp_oblio_update_card_confirmation', 10, 2);
     register_setting('oblio-plugin-settings-group', 'oblio_webhook_card_complete');
     register_setting('oblio-plugin-settings-group', 'oblio_invoice_gen_send_email');
     register_setting('oblio-plugin-settings-group', 'oblio_invoice_send_email_from');
@@ -407,10 +494,11 @@ function _wp_oblio_add_invoice_column_content($column, $item = null) {
             $order       = new OblioSoftware\Order(is_int($item) ? $item : $item->get_id());
             $series_name = $order->get_data_info('oblio_invoice_series_name');
             $number      = $order->get_data_info('oblio_invoice_number');
-            $link        = $order->get_data_info('oblio_invoice_link');
+            $link        = _wp_oblio_document_url($order->get_data_info('oblio_invoice_link'));
 
             if ($series_name && $number && $link) {
-                echo sprintf('<a href="%s" target="_blank">%s %s</a>', $link, $series_name, $number);
+                printf('<a href="%s" target="_blank" rel="noopener noreferrer">%s %s</a>',
+                    esc_url($link), esc_html($series_name), esc_html($number));
             }
             break;
     }
@@ -436,10 +524,15 @@ function _wp_oblio_import_page() {
         return;
     }
     $message = '';
-    if (isset($_GET['import'])) {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['oblio_sync_stock'])) {
+        $nonce = $_POST['_wpnonce'] ?? '';
+        if (!current_user_can('manage_options') || !is_string($nonce) || !wp_verify_nonce(wp_unslash($nonce), 'oblio_sync_stock')) {
+            wp_die(esc_html__('Nu ai permisiunea de a efectua această sincronizare.', 'woocommerce-oblio'), '', ['response' => 403]);
+        }
+
         $total = _wp_oblio_sync($error);
         if ($error) {
-            $message = sprintf('<div class="notice notice-error"><p>%s</p></div>', $error);
+            $message = sprintf('<div class="notice notice-error"><p>%s</p></div>', esc_html($error));
         } else {
             $message = sprintf('<div class="notice notice-success"><p>Importul a fost facut cu succes. %d produse importate</p></div>', $total);
         }

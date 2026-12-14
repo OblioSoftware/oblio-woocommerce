@@ -50,20 +50,19 @@ class Order extends WC_Order {
 
     public static function get_order_by_proforma($seriesName, $number) {
         global $wpdb;
-        if ($seriesName === '' || $number === '') {
+        if ((!is_string($seriesName) && !is_int($seriesName)) || $seriesName === ''
+            || (!is_string($number) && !is_int($number)) || $number === '') {
             return null;
         }
 
         $field_name = self::get_meta_table_field_name();
         $order_meta_table = self::get_meta_table_name();
 
-        $seriesName = esc_sql($seriesName);
-        $number     = esc_sql($number);
         $sql = "SELECT pma.{$field_name} AS id FROM `{$order_meta_table}` pma " .
             "JOIN `{$order_meta_table}` pmb ON(pma.{$field_name}=pmb.{$field_name} AND pma.meta_key='oblio_proforma_series_name' AND pmb.meta_key='oblio_proforma_number') " .
-            "WHERE pma.meta_value='{$seriesName}' AND pmb.meta_value='{$number}' " .
+            "WHERE pma.meta_value=%s AND pmb.meta_value=%s " .
             "LIMIT 1";
-        $result = $wpdb->get_row($sql);
+        $result = $wpdb->get_row($wpdb->prepare($sql, $seriesName, $number));
         if ($result === null) {
             return null;
         }
