@@ -154,13 +154,13 @@ class Products {
             // }
             
             $stock_quantity = isset($data['quantity']) ? floor($data['quantity'] / $package_number) : '';
-            $stock_status   = isset($data['quantity']) && $data['quantity'] > 0 ? 'instock' : 'outofstock';
 
             // stock adjusments for orders
             if (isset($ordersQty[$post_id])) {
                 $stock_quantity -= $ordersQty[$post_id];
             }
 
+            $stock_status   = $stock_quantity > 0 ? 'instock' : 'outofstock';
 			$oblio_update_price = get_option('oblio_update_price') == 1;
 
             // update_post_meta($post_id, '_sku', isset($data['code']) ? $data['code'] : '');
