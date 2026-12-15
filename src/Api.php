@@ -5,11 +5,13 @@ namespace OblioSoftware;
 use Exception;
 
 class Api {
+    const BASE_URL = 'https://www.oblio.eu';
+
     protected $_cif                 = '';
     protected $_email               = '';
     protected $_secret              = '';
     protected $_accessTokenHandler  = null;
-    protected $_baseURL             = 'https://www.oblio.eu';
+    protected $_baseURL             = self::BASE_URL;
     
     /**
      *  API constructor

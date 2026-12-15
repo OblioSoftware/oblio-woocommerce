@@ -152,9 +152,16 @@ function _wp_oblio_document_url($link) {
         return '';
     }
 
-    $url = esc_url_raw($link, ['https', 'http']);
+    $api = wp_parse_url(OblioSoftware\Api::BASE_URL);
+    $url = esc_url_raw($link, ['https']);
     $parts = wp_parse_url($url);
-    return !empty($parts['host']) && in_array($parts['scheme'] ?? '', ['https', 'http'], true) ? $url : '';
+    if (($parts['scheme'] ?? '') !== 'https'
+        || strcasecmp($parts['host'] ?? '', $api['host']) !== 0
+        || ($parts['port'] ?? 443) !== ($api['port'] ?? 443)
+        || isset($parts['user']) || isset($parts['pass'])) {
+        return '';
+    }
+    return $url;
 }
 
 function _wp_oblio_build_url($action, $post) {

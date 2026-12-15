@@ -60,7 +60,7 @@ $displayDocument = function ( $post, $options = [] ) use ( $wpdb, $order ) {
 
         parse_str( (string) wp_parse_url( $link, PHP_URL_QUERY ), $query );
         if ( isset( $query['id'] ) && is_string( $query['id'] ) && $query['id'] !== '' ) {
-            $viewLink = 'https://www.oblio.eu/docs/preview/' . $options['docType'] . '/' . rawurlencode( $query['id'] );
+            $viewLink = OblioSoftware\Api::BASE_URL . '/docs/preview/' . $options['docType'] . '/' . rawurlencode( $query['id'] );
             printf(
                 '<p><a class="button" href="%s" target="_blank" rel="noopener noreferrer">%s</a></p>',
                 esc_url( $viewLink ),
