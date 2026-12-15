@@ -29,7 +29,6 @@ function _oblio_init() {
 }
 
 function _wp_oblio_payment_complete($order_id) {
-    _wp_oblio_load_plugin();
     $oblio_invoice_autogen = (int) get_option('oblio_invoice_autogen');
     $oblio_invoice_autogen_use_stock = (int) get_option('oblio_invoice_autogen_use_stock');
     if ($oblio_invoice_autogen === 1) {
