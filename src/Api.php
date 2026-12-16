@@ -207,8 +207,7 @@ class Api {
         if (!$this->_email || !$this->_secret) {
             throw new Exception('Email or secret are empty!');
         }
-        $request = new CurlWrapper();
-        $request->addOption(CURLOPT_SSL_VERIFYPEER, WP_OBLIO_SSL_VERIFYPEER);
+        $request = $this->_newRequest();
         $request->post($this->_baseURL . '/api/authorize/token', array(
             'client_id'     => $this->_email,
             'client_secret' => $this->_secret,
@@ -224,9 +223,27 @@ class Api {
     
     protected function _getAuthorization() {
         $accessToken = $this->getAccessToken();
-        $request = new CurlWrapper();
-        $request->addOption(CURLOPT_SSL_VERIFYPEER, WP_OBLIO_SSL_VERIFYPEER);
+        $request = $this->_newRequest();
         $request->addHeader('Authorization', $accessToken->token_type . ' ' . $accessToken->access_token);
+        return $request;
+    }
+
+    /**
+     * SSL is always verified. The system CA store is tried first; the bundled
+     * certs/cacert.pem is used only on hosts where that fails, and remembered
+     * for a day so those hosts don't fail the first attempt every time.
+     */
+    protected function _newRequest() {
+        $request = new CurlWrapper();
+        $request->addOption(CURLOPT_SSL_VERIFYPEER, true);
+        $request->addOption(CURLOPT_SSL_VERIFYHOST, 2);
+        if (get_transient('oblio_use_bundled_ca')) {
+            $request->addOption(CURLOPT_CAINFO, WP_OBLIO_CA_BUNDLE);
+        } else {
+            $request->setCaFallback(WP_OBLIO_CA_BUNDLE, function () {
+                set_transient('oblio_use_bundled_ca', 1, DAY_IN_SECONDS);
+            });
+        }
         return $request;
     }
     

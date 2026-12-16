@@ -63,6 +63,26 @@ class CurlWrapper
      */
     protected $transferInfo = array();
     /**
+     * @var string|null CA bundle used only if verification with the system CAs fails
+     */
+    protected $caFallbackFile = null;
+    /**
+     * @var callable|null Called once the fallback CA bundle was needed
+     */
+    protected $caFallbackCallback = null;
+    /**
+     * Sets a CA bundle to retry with when the server certificate cannot be
+     * verified with the system CA store. The system store is tried first.
+     *
+     * @param string $file
+     * @param callable|null $onUsed
+     */
+    public function setCaFallback($file, $onUsed = null)
+    {
+        $this->caFallbackFile = $file;
+        $this->caFallbackCallback = $onUsed;
+    }
+    /**
      * Initiates the cURL handle
      *
      * @throws CurlWrapperCurlException
@@ -397,11 +417,33 @@ class CurlWrapper
         }
         $this->initOptions();
         $this->response = curl_exec($this->ch);
+        if ($this->response === false && $this->shouldRetryWithCaFallback()) {
+            // certificate errors happen during the TLS handshake, before any
+            // HTTP data is sent, so retrying cannot duplicate the request
+            $this->addOption(CURLOPT_CAINFO, $this->caFallbackFile);
+            curl_setopt($this->ch, CURLOPT_CAINFO, $this->caFallbackFile);
+            $this->response = curl_exec($this->ch);
+            if ($this->response !== false && is_callable($this->caFallbackCallback)) {
+                call_user_func($this->caFallbackCallback);
+            }
+        }
         if ($this->response === false) {
             throw new CurlWrapperCurlException($this->ch);
         }
         $this->transferInfo = curl_getinfo($this->ch);
         return $this->response;
+    }
+    /**
+     * 60 = CURLE_PEER_FAILED_VERIFICATION (incl. old CURLE_SSL_CACERT), 77 = CURLE_SSL_CACERT_BADFILE
+     *
+     * @return bool
+     */
+    protected function shouldRetryWithCaFallback()
+    {
+        return !empty($this->caFallbackFile)
+            && !isset($this->options[CURLOPT_CAINFO])
+            && is_readable($this->caFallbackFile)
+            && in_array(curl_errno($this->ch), array(60, 77), true);
     }
     /**
      * Reinitiates the cURL handle
