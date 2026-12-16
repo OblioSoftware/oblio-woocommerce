@@ -369,8 +369,8 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
             return $package_number;
         };
 
-        $normalRate = 19;
-        $vatIncluded = $order->get_prices_include_tax();
+        $taxRates = _wp_oblio_order_tax_rates($order);
+        $vatTotals = []; // "vatName|vatPercentage" => line value, to pick the VAT of the rounding line
 
         $price_decimals = wc_get_price_decimals();
         
@@ -381,15 +381,9 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
             $product = $item->get_product();
             $package_number = $getProductPackageNumber($item, $product);
             
-            $vatName = '';
-            $isTaxable = $item['total_tax'] > 0; // $item->get_tax_status() === 'taxable';
-            
-            if ($isTaxable) {
-                $vatPercentage = round($item['total_tax'] / $item['total'] * 100);
-            } else {
-                $vatName = 'SDD';
-                $vatPercentage = 0;
-            }
+            [$vatName, $vatPercentage] = _wp_oblio_line_vat(
+                $item->get_taxes()['total'] ?? [], $item->get_total(), $item->get_total_tax(), $taxRates
+            );
 
             $subtotal   = number_format(round($item->get_subtotal() + $item->get_subtotal_tax(), $price_decimals) / $item['quantity'], 4, '.', '');
             $price      = number_format(round($item->get_total() + $item->get_total_tax(), $price_decimals) / $item['quantity'], 4, '.', '');
@@ -409,8 +403,11 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
             }
 
             $productPrice = empty($discount_in_product) ? $regular_price : $price;
-            $total += round(floatval($price) * $item['quantity'], $data['precision'] + 2);
-            
+            $lineValue = round(floatval($price) * $item['quantity'], $data['precision'] + 2);
+            $total += $lineValue;
+            $vatKey = $vatName . '|' . $vatPercentage;
+            $vatTotals[$vatKey] = ($vatTotals[$vatKey] ?? 0) + abs($lineValue);
+
             $data['products'][] = [
                 'name'                      => $getProductName($item, $product),
                 'code'                      => $getProductSku($item, $product),
@@ -443,16 +440,18 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
             }
         }
         if ($order->get_shipping_total() > 0) {
-            $vatName = '';
-            $isTaxable = $order->get_shipping_tax() > 0;
-
-            if ($isTaxable) {
-                $vatPercentage = round($order->get_shipping_tax() / $order->get_shipping_total() * 100);
-            } else {
-                $vatName = 'SDD';
-                $vatPercentage = 0;
+            $shippingTaxes = [];
+            foreach ($order->get_items('shipping') as $shippingItem) {
+                foreach ($shippingItem->get_taxes()['total'] ?? [] as $rateId => $amount) {
+                    $shippingTaxes[$rateId] = ($shippingTaxes[$rateId] ?? 0) + (float) $amount;
+                }
             }
+            [$vatName, $vatPercentage] = _wp_oblio_line_vat(
+                $shippingTaxes, $order->get_shipping_total(), $order->get_shipping_tax(), $taxRates
+            );
             $shipping = $order->get_shipping_total() + $order->get_shipping_tax();
+            $vatKey = $vatName . '|' . $vatPercentage;
+            $vatTotals[$vatKey] = ($vatTotals[$vatKey] ?? 0) + abs($shipping);
             $data['products'][] = [
                 'name'                      => 'Transport',
                 'code'                      => '',
@@ -475,15 +474,11 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
 		    foreach ($order->get_fees() as $fee) {
 			    $fee_total = $fee->get_total() + $fee->get_total_tax();
 			    if ($fee_total != 0) {
-				    $vatName = '';
-				    $isTaxable = abs($fee->get_total_tax()) > 0;
-
-				    if ($isTaxable) {
-					    $vatPercentage = round($fee->get_total_tax() / $fee->get_total() * 100);
-				    } else {
-					    $vatName = 'SDD';
-					    $vatPercentage = 0;
-				    }
+				    [$vatName, $vatPercentage] = _wp_oblio_line_vat(
+					    $fee->get_taxes()['total'] ?? [], $fee->get_total(), $fee->get_total_tax(), $taxRates
+				    );
+				    $vatKey = $vatName . '|' . $vatPercentage;
+				    $vatTotals[$vatKey] = ($vatTotals[$vatKey] ?? 0) + abs($fee_total);
 
 				    $data['products'][] = [
 					    'name'                      => $fee->get_name(),
@@ -506,6 +501,15 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
 	    
         if (number_format($total, 2, '.', '') !== number_format($order->get_total(), 2, '.', '')) {
             $difference = $order->get_total() - $total;
+            // the difference gets the VAT of the largest part of the order, not of the last line processed
+            if (!empty($vatTotals)) {
+                arsort($vatTotals);
+                [$vatName, $vatPercentage] = explode('|', (string) array_key_first($vatTotals), 2);
+                $vatPercentage = is_numeric($vatPercentage) ? $vatPercentage + 0 : 0;
+            } else {
+                $vatName = 'SDD';
+                $vatPercentage = 0;
+            }
             $data['products'][] = [
                 'name'                      => $difference > 0 ? 'Alte taxe' : 'Discount',
                 'code'                      => '',
@@ -645,6 +649,56 @@ function _wp_oblio_add_to_log(int $order_id, array $data) {
     $logName = '/response_log.json';
     $line = date('Y-m-d h:i:s') . '-#' . $order_id . '-' . json_encode($data) . PHP_EOL;
     file_put_contents(WP_OBLIO_DIR . $logName, $line, FILE_APPEND);
+}
+
+/**
+ * Tax rate percentages of an order, by tax rate id. Uses the percentage saved
+ * on the order (the rate at the time of the order), then the current rate.
+ *
+ * @return array<int, float>
+ */
+function _wp_oblio_order_tax_rates(WC_Order $order) {
+    $rates = [];
+    foreach ($order->get_items('tax') as $tax_item) {
+        $rate_id = (int) $tax_item->get_rate_id();
+        $percent = method_exists($tax_item, 'get_rate_percent') ? $tax_item->get_rate_percent() : null;
+        if (($percent === null || $percent === '') && class_exists('WC_Tax')) {
+            $rate = WC_Tax::_get_tax_rate($rate_id);
+            $percent = $rate['tax_rate'] ?? null;
+        }
+        if (is_numeric($percent)) {
+            $rates[$rate_id] = (float) $percent;
+        }
+    }
+    return $rates;
+}
+
+/**
+ * VAT for an invoice line, as [vatName, vatPercentage].
+ *
+ * @param array $taxes  rate id => tax amount (the 'total' part of WC_Order_Item::get_taxes())
+ * @param float $net    line total without tax
+ * @param float $tax    line tax
+ * @param array $rates  from _wp_oblio_order_tax_rates()
+ */
+function _wp_oblio_line_vat(array $taxes, $net, $tax, array $rates) {
+    if (abs((float) $tax) < 0.00001) {
+        return ['SDD', 0];
+    }
+
+    $rate_ids = [];
+    foreach ($taxes as $rate_id => $amount) {
+        if (is_numeric($amount) && abs((float) $amount) > 0) {
+            $rate_ids[] = (int) $rate_id;
+        }
+    }
+    if (count($rate_ids) === 1 && isset($rates[$rate_ids[0]])) {
+        $percent = round($rates[$rate_ids[0]], 2);
+        return ['', floor($percent) == $percent ? (int) $percent : $percent];
+    }
+
+    // several rates on one line, or the rate is unknown: estimate from the amounts
+    return ['', (float) $net != 0.0 ? round($tax / $net * 100) : 0];
 }
 
 function _wp_oblio_find_meta($expression, $orderMeta) {
