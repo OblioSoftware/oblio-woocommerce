@@ -13,21 +13,54 @@ class Products {
      *  @return object $post
      */
     public function find($data) {
-        $product_id = 0;
- 
-        if ($data['code']) {
-            $product_id = (int) wc_get_product_id_by_sku($data['code']);
-        	return $product_id > 0 ? $this->get($product_id) : null;
+        $code = trim((string) ($data['code'] ?? ''));
+        if ($code !== '') {
+            $product_id = (int) wc_get_product_id_by_sku($code);
+            if ($product_id === 0) {
+                // wc_get_product_id_by_sku() reads wc_product_meta_lookup, which is empty
+                // for products whose meta was written directly (imports, older code)
+                $product_id = $this->findIdBySkuMeta($code);
+            }
+            if ($product_id > 0) {
+                return $this->get($product_id);
+            }
         }
 
+        $name = trim((string) ($data['name'] ?? ''));
+        if ($name === '') {
+            return null;
+        }
+
+        // by name, but only products without a SKU: one with a different SKU is a different product
         $query = new WP_Query([
-            'post_type' => 'product',
-            'title'     => $data['name'],
+            'post_type'      => 'product',
+            'post_status'    => ['publish', 'private', 'draft', 'pending', 'future'], // like the SKU lookup: any but trash
+            'title'          => $name,
+            'posts_per_page' => 1,
+            'no_found_rows'  => true,
+            'meta_query'     => [
+                'relation' => 'OR',
+                ['key' => '_sku', 'compare' => 'NOT EXISTS'],
+                ['key' => '_sku', 'value' => ''],
+            ],
         ]);
-		if (!empty($query->post)) {
-			return $query->post;
-		}
-        return null;
+        return !empty($query->post) ? $query->post : null;
+    }
+
+    /**
+     * @param string $sku
+     * @return int product or variation id, 0 if not found
+     */
+    protected function findIdBySkuMeta($sku) {
+        global $wpdb;
+
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT p.ID FROM {$wpdb->posts} p " .
+            "INNER JOIN {$wpdb->postmeta} m ON (m.post_id = p.ID AND m.meta_key = '_sku') " .
+            "WHERE m.meta_value = %s AND p.post_type IN ('product', 'product_variation') AND p.post_status <> 'trash' " .
+            "ORDER BY p.ID ASC LIMIT 1",
+            $sku
+        ));
     }
     
     /**

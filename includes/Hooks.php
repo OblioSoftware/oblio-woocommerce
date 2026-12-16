@@ -66,40 +66,55 @@ function _wp_oblio_card_confirm(WP_REST_Request $request) {
         return new WP_Error('oblio_invalid_api_key', 'Unauthorized', ['status' => 401]);
     }
 
-    $code   = 200;
-    $body   = base64_encode((string) $request->get_header('x_oblio_request_id'));
     $params = $request->get_json_params();
-    $data   = $params['data'] ?? [];
+    _wp_oblio_card_confirm_process($params['data'] ?? []);
+
+    http_response_code(200);
+    header('Content-Type: text/html');
+    exit(base64_encode((string) $request->get_header('x_oblio_request_id')));
+}
+
+/**
+ * Completes the order paid by card, from an authenticated webhook payload.
+ * Kept apart from the REST handler (which exits) so it can be tested.
+ *
+ * @param array $data webhook "data": proforma seriesName/number, invoicedBy
+ * @return bool whether an order was completed
+ */
+function _wp_oblio_card_confirm_process($data) {
+    if (!is_array($data)) {
+        return false;
+    }
 
     $order = OblioSoftware\Order::get_order_by_proforma($data['seriesName'] ?? '', $data['number'] ?? '');
     // only orders still awaiting payment; cancelled, refunded or already completed orders are left alone
-    if ($order !== null && $order->has_status(_wp_oblio_card_confirm_statuses())) {
-        $invoiceSeriesName = sanitize_text_field($data['invoicedBy']['seriesName'] ?? '');
-        $invoiceNumber     = sanitize_text_field($data['invoicedBy']['number'] ?? '');
-        $invoiceLink       = _wp_oblio_document_url($data['invoicedBy']['link'] ?? '');
-
-        try {
-            wc_transaction_query('start');
-
-            if ($invoiceSeriesName !== '' && $invoiceNumber !== '' && $invoiceLink !== '') {
-                $order->set_data_info('oblio_invoice_series_name', $invoiceSeriesName);
-                $order->set_data_info('oblio_invoice_number', $invoiceNumber);
-                $order->set_data_info('oblio_invoice_link', $invoiceLink);
-                $order->set_data_info('oblio_invoice_date', date('Y-m-d'));
-            }
-
-            $order->set_status('completed');
-            $order->save();
-
-            wc_transaction_query('commit');
-        } catch (Exception $e) {
-            wc_transaction_query('rollback');
-        }
+    if ($order === null || !$order->has_status(_wp_oblio_card_confirm_statuses())) {
+        return false;
     }
 
-    http_response_code($code);
-    header('Content-Type: text/html');
-    exit($body);
+    $invoiceSeriesName = sanitize_text_field($data['invoicedBy']['seriesName'] ?? '');
+    $invoiceNumber     = sanitize_text_field($data['invoicedBy']['number'] ?? '');
+    $invoiceLink       = _wp_oblio_document_url($data['invoicedBy']['link'] ?? '');
+
+    try {
+        wc_transaction_query('start');
+
+        if ($invoiceSeriesName !== '' && $invoiceNumber !== '' && $invoiceLink !== '') {
+            $order->set_data_info('oblio_invoice_series_name', $invoiceSeriesName);
+            $order->set_data_info('oblio_invoice_number', $invoiceNumber);
+            $order->set_data_info('oblio_invoice_link', $invoiceLink);
+            $order->set_data_info('oblio_invoice_date', date('Y-m-d'));
+        }
+
+        $order->set_status('completed');
+        $order->save();
+
+        wc_transaction_query('commit');
+    } catch (Exception $e) {
+        wc_transaction_query('rollback');
+        return false;
+    }
+    return true;
 }
 
 function _wp_oblio_ajax_handler() {

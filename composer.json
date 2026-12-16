@@ -1,0 +1,17 @@
+{
+    "name": "obliosoftware/woocommerce-oblio",
+    "description": "WooCommerce integration for oblio.eu",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "require-dev": {
+        "phpunit/phpunit": "^9.6"
+    },
+    "config": {
+        "platform": {
+            "php": "7.4"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    }
+}
