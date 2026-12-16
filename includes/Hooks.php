@@ -9,7 +9,8 @@ add_action( 'oblio_generate_invoice', '_wp_oblio_generate_invoice', 10, 2 );
 add_action('init', '_oblio_init');
 function _oblio_init() {
     // Load plugin textdomain.
-    load_plugin_textdomain('woocommerce-oblio', false, WP_OBLIO_DIR . '/languages');
+    // the third argument is relative to WP_PLUGIN_DIR, not an absolute path
+    load_plugin_textdomain('woocommerce-oblio', false, dirname(plugin_basename(WP_OBLIO_FILE)) . '/languages');
 
     add_action('woocommerce_order_status_changed', '_wp_oblio_status_complete', 99, 3);
     add_action('woocommerce_payment_complete', '_wp_oblio_payment_complete');
@@ -197,6 +198,9 @@ function _wp_oblio_invoice_ajax_handler() {
 
     $date = $_POST['date'] ?? '';
     $date = is_string($date) ? sanitize_text_field(wp_unslash($date)) : '';
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+        $date = ''; // the issue date is stored on the order, so accept only Y-m-d
+    }
     switch ($action) {
         case 'oblio-generate-invoice': $result = _wp_oblio_generate_invoice($order_id, ['date' => $date]); break;
         case 'oblio-generate-invoice-stock': $result = _wp_oblio_generate_invoice($order_id, ['use_stock' => true, 'date' => $date]); break;
@@ -293,7 +297,11 @@ function _wp_oblio_load_plugin() {
     add_submenu_page('oblio-plugin', __('Conectare', 'woocommerce-oblio'), __('Conectare', 'woocommerce-oblio'), 'manage_options', 'oblio-plugin', '_wp_oblio_login_page');
     add_submenu_page('oblio-plugin', __('Setari Oblio', 'woocommerce-oblio'), __('Setari', 'woocommerce-oblio'), 'manage_options', 'oblio-settings', '_wp_oblio_settings_page');
     add_submenu_page('oblio-plugin', __('Sincronizare Manuala', 'woocommerce-oblio'), __('Sincronizare Manuala', 'woocommerce-oblio'), 'manage_options', 'oblio-import', '_wp_oblio_import_page');
-    add_submenu_page('oblio-plugin', __('Ajutor', 'woocommerce-oblio'), __('Ajutor', 'woocommerce-oblio'), 'manage_options', 'oblio-help', '_wp_oblio_help');
+    $help_hook = add_submenu_page('oblio-plugin', __('Ajutor', 'woocommerce-oblio'), __('Ajutor', 'woocommerce-oblio'), 'manage_options', 'oblio-help', '_wp_oblio_help');
+    if ($help_hook) {
+        // load-{hook} runs before any admin output, so the redirect header can still be sent
+        add_action('load-' . $help_hook, '_wp_oblio_help');
+    }
 
     // call register settings function
     add_action('admin_init', '_wp_register_oblio_plugin_settings');
@@ -775,7 +783,8 @@ function _wp_oblio_order_details_invoice_box($post) {
 }
 
 function _wp_oblio_help() {
-    header('Location: https://www.oblio.eu/integrari/woocommerce', true, 301);
+    // 302, not 301: browsers cache 301 permanently for the admin URL
+    wp_redirect('https://www.oblio.eu/integrari/woocommerce', 302);
     exit;
 }
 

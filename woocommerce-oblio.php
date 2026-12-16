@@ -217,8 +217,8 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
             die;
         }
         return [
-            'seriesName' => $order->get_data_info($number_key),
-            'number'     => $order->get_data_info($series_name_key),
+            'seriesName' => $order->get_data_info($series_name_key),
+            'number'     => $order->get_data_info($number_key),
             'link'       => $link,
         ];
     }
@@ -552,7 +552,7 @@ function _wp_oblio_generate_invoice($order_id, $options = array()) {
                 $order->set_data_info($series_name_key, $result['data']['seriesName']);
                 $order->set_data_info($number_key, $result['data']['number']);
                 $order->set_data_info($link_key, $result['data']['link']);
-                $order->set_data_info($date_key, date('Y-m-d'));
+                $order->set_data_info($date_key, $issueDate); // the date sent to Oblio, not today
                 $order->save();
 
                 wc_transaction_query('commit');
@@ -693,7 +693,8 @@ function _wp_oblio_find_client_data($type, OblioSoftware\Order $order) {
             if (isset($curiero['nr_reg_com'])) {
                 return $curiero['nr_reg_com'];
             }
-            $expression = '/(regcom|reg\_com|rc)$/';
+            // "rc" only as a separate word (_billing_rc), not any key ending in "rc" (e.g. utm_src)
+            $expression = '/(regcom|reg\_com|(^|[_\-])rc)$/';
             break;
 	case 'iban':
     	    $expression = '/(iban)$/';
@@ -767,7 +768,12 @@ function _wp_oblio_send_email_invoice($order_id, $options = []) {
         return;
     }
     
-    $issueDate    = (int) $order->get_date_created()->format('U');
+    // document issue date; orders invoiced by older versions have none stored, so fall back to the order date
+    $storedDate   = (string) $order->get_data_info('oblio_' . $options['docType'] . '_date');
+    $issueDate    = preg_match('/^\d{4}-\d{2}-\d{2}$/', $storedDate) ? (int) strtotime($storedDate) : 0;
+    if (!$issueDate) {
+        $issueDate = (int) $order->get_date_created()->format('U');
+    }
     $dueDays      = (int) get_option('oblio_invoice_due');
     $contact      = sprintf('%s %s', $order->get_billing_first_name(), $order->get_billing_last_name());
     $clientName   = trim($order->get_billing_company()) === '' ? $contact : trim($order->get_billing_company());

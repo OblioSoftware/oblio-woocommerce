@@ -76,7 +76,12 @@ class Order extends WC_Order {
         $order_meta_field = self::get_meta_table_field_name();
         $number_key = 'oblio_' . $type . '_number';
 
-        $sql = "SELECT {$order_meta_field} FROM `{$order_meta_table}` WHERE meta_key='{$number_key}' AND meta_value<>'' ORDER BY `meta_value` DESC LIMIT 1";
+        // numeric sort: as strings "9" > "10"
+        $sql = $wpdb->prepare(
+            "SELECT {$order_meta_field} FROM `{$order_meta_table}` WHERE meta_key=%s AND meta_value<>'' " .
+            "ORDER BY CAST(`meta_value` AS UNSIGNED) DESC, {$order_meta_field} DESC LIMIT 1",
+            $number_key
+        );
         return $wpdb->get_var($sql);
     }
 
